@@ -1,3 +1,5 @@
+// client/src/routes/room/Room.js
+
 import { useEffect, useState } from "react";
 import AceEditor from "react-ace";
 import { Toaster, toast } from 'react-hot-toast';
@@ -7,6 +9,7 @@ import './Room.css'
 import axios from 'axios';
 import Chat from "../../components/Chat";
 
+// Import Ace editor modes and themes
 import "ace-builds/src-noconflict/mode-javascript";
 import "ace-builds/src-noconflict/mode-typescript";
 import "ace-builds/src-noconflict/mode-python";
@@ -25,113 +28,126 @@ import "ace-builds/src-noconflict/ext-language_tools";
 import "ace-builds/src-noconflict/ext-searchbox";
 
 export default function Room({ socket }) {
-  const navigate = useNavigate()
-  const { roomId } = useParams()
-  const location = useLocation()
-  const [fetchedUsers, setFetchedUsers] = useState(() => [])
-  const [fetchedCode, setFetchedCode] = useState(() => "")
-  const [language, setLanguage] = useState(() => "javascript")
-  const [codeKeybinding, setCodeKeybinding] = useState(() => undefined)
+  const navigate = useNavigate();
+  const { roomId } = useParams();
+  const location = useLocation();
+  const [fetchedUsers, setFetchedUsers] = useState([]);
+  const [fetchedCode, setFetchedCode] = useState("");
+  const [language, setLanguage] = useState("javascript");
+  const [codeKeybinding, setCodeKeybinding] = useState(undefined);
   const [output, setOutput] = useState("");
   const [isRunning, setIsRunning] = useState(false);
   const [isChatVisible, setIsChatVisible] = useState(false);
   const [typingUsers, setTypingUsers] = useState([]);
 
-  const languagesAvailable = ["javascript", "java", "c_cpp", "python", "typescript", "golang", "yaml", "html"]
-  const codeKeybindingsAvailable = ["default", "emacs", "vim"]
+  const languagesAvailable = ["javascript", "java", "c_cpp", "python", "typescript", "golang", "yaml", "html"];
+  const codeKeybindingsAvailable = ["default", "emacs", "vim"];
+  
+  const username = location.state?.username;
 
   function onChange(newValue) {
-    setFetchedCode(newValue)
-    socket.emit("update code", { roomId, code: newValue })
-    socket.emit("syncing the code", { roomId: roomId })
-    // Emit typing event
-    socket.emit("typing", { roomId, username: location.state.username });
+    setFetchedCode(newValue);
+    socket.emit("update code", { roomId, code: newValue });
+    socket.emit("syncing the code", { roomId });
+    if (username) {
+      socket.emit("typing", { roomId, username });
+    }
   }
-
+  
   function handleLanguageChange(e) {
-    setLanguage(e.target.value)
-    socket.emit("update language", { roomId, languageUsed: e.target.value })
-    socket.emit("syncing the language", { roomId: roomId })
+    setLanguage(e.target.value);
+    socket.emit("update language", { roomId, languageUsed: e.target.value });
+    socket.emit("syncing the language", { roomId });
   }
 
   function handleCodeKeybindingChange(e) {
-    setCodeKeybinding(e.target.value === "default" ? undefined : e.target.value)
+    setCodeKeybinding(e.target.value === "default" ? undefined : e.target.value);
   }
 
   function handleLeave() {
-    socket.disconnect()
-    !socket.connected && navigate('/', { replace: true, state: {} })
+    socket.disconnect();
+    !socket.connected && navigate('/', { replace: true, state: {} });
   }
 
   function copyToClipboard(text) {
     try {
       navigator.clipboard.writeText(text);
-      toast.success('Room ID copied')
+      toast.success('Room ID copied');
     } catch (exp) {
-      console.error(exp)
+      console.error(exp);
     }
   }
 
   const handleRunCode = async () => {
     setIsRunning(true);
     try {
+      // --- THIS IS THE FIX ---
+      // Changed the URL to the full server address
       const response = await axios.post('http://localhost:5001/execute', {
         language,
         code: fetchedCode
       });
+      // --- END OF THE FIX ---
 
       const { stdout, stderr, compile_output, message, status } = response.data;
 
       if (status.id === 3) { // Accepted
-        setOutput(atob(stdout));
+        setOutput(atob(stdout || ''));
       } else if (status.id === 6) { // Compilation Error
-        setOutput(atob(compile_output));
+        setOutput(atob(compile_output || ''));
       } else if (status.id === 5) { // Time Limit Exceeded
         setOutput("Time Limit Exceeded");
-      }
-      else {
-        setOutput(atob(stderr) || atob(message));
+      } else {
+        setOutput(atob(stderr || '') || atob(message || ''));
       }
     } catch (error) {
       toast.error("Something went wrong with code execution.");
     } finally {
       setIsRunning(false);
     }
-  }
+  };
 
   useEffect(() => {
+    if (!socket) return;
+
     socket.on("updating client list", ({ userslist }) => {
-      setFetchedUsers(userslist)
-    })
-
-    socket.on("on language change", ({ languageUsed }) => {
-      setLanguage(languageUsed)
-    })
-
-    socket.on("on code change", ({ code }) => {
-      setFetchedCode(code)
-    })
-
-    socket.on("new member joined", ({ username }) => {
-      toast(`${username} joined`)
-    })
-
-    socket.on("member left", ({ username }) => {
-      toast(`${username} left`)
-    })
-
-    
-    const backButtonEventListner = window.addEventListener("popstate", function (e) {
-      const eventStateObj = e.state
-      if (!('usr' in eventStateObj) || !('username' in eventStateObj.usr)) {
-        socket.disconnect()
-      }
+      setFetchedUsers(userslist);
     });
 
+    socket.on("on language change", ({ languageUsed }) => {
+      setLanguage(languageUsed);
+    });
+
+    socket.on("on code change", ({ code }) => {
+      setFetchedCode(code);
+    });
+
+    socket.on("new member joined", ({ username }) => {
+      toast.success(`${username} joined`);
+    });
+
+    socket.on("member left", ({ username }) => {
+      toast.error(`${username} left`);
+    });
+
+    const handlePopState = (e) => {
+      const eventStateObj = e.state;
+      if (!eventStateObj?.usr?.username) {
+        socket.disconnect();
+      }
+    };
+
+    window.addEventListener("popstate", handlePopState);
+
     return () => {
-      window.removeEventListener("popstate", backButtonEventListner)
-    }
-  }, [socket])
+      window.removeEventListener("popstate", handlePopState);
+      socket.off("updating client list");
+      socket.off("on language change");
+      socket.off("on code change");
+      socket.off("new member joined");
+      socket.off("member left");
+    };
+  }, [socket, navigate]);
 
   return (
     <div className="room">
@@ -144,7 +160,6 @@ export default function Room({ socket }) {
               ))}
             </select>
           </div>
-
           <div className="languageFieldWrapper">
             <select className="languageField" name="codeKeybinding" id="codeKeybinding" value={codeKeybinding} onChange={handleCodeKeybindingChange}>
               {codeKeybindingsAvailable.map(eachKeybinding => (
@@ -152,7 +167,6 @@ export default function Room({ socket }) {
               ))}
             </select>
           </div>
-
           <p>Connected Users:</p>
           <div className="roomSidebarUsers">
             {fetchedUsers.map((each) => (
@@ -164,7 +178,6 @@ export default function Room({ socket }) {
             ))}
           </div>
         </div>
-
         <button className="roomSidebarCopyBtn" onClick={handleRunCode} disabled={isRunning}>
           {isRunning ? 'Running...' : 'Run Code'}
         </button>
@@ -172,11 +185,8 @@ export default function Room({ socket }) {
         <button className="roomSidebarBtn" onClick={() => setIsChatVisible(!isChatVisible)}>
           {isChatVisible ? "Hide Chat" : "Show Chat"}
         </button>
-        <button className="roomSidebarBtn" onClick={() => {
-          handleLeave()
-        }}>Leave</button>
+        <button className="roomSidebarBtn" onClick={handleLeave}>Leave</button>
       </div>
-
       <div className="editor-container">
         <AceEditor
           placeholder="Write your code here."
@@ -207,11 +217,9 @@ export default function Room({ socket }) {
           <pre>{output}</pre>
         </div>
       </div>
-      
       {isChatVisible && (
-        <Chat socket={socket} username={location.state?.username} roomId={roomId} />
+        <Chat socket={socket} username={username} roomId={roomId} />
       )}
-      
       <Toaster />
     </div>
   )
